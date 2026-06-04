@@ -10,10 +10,12 @@ import rpg.model.EnvironmentDir.World;
 import rpg.model.PlayerDir.Player;
 
 import java.util.Objects;
+import java.io.Serializable;
 
 import java.awt.*;
 
-public class SkeletonWarrior implements Cloneable {
+public class SkeletonWarrior implements Cloneable, Serializable {
+    private static final long serialVersionUID = 1L;
 
     private int hp;
     private int maxHP;

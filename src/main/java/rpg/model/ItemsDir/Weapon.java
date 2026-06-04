@@ -1,6 +1,9 @@
 package rpg.model.ItemsDir;
 
-public class Weapon implements Cloneable {
+import java.io.Serializable;
+
+public class Weapon implements Cloneable, Serializable {
+    private static final long serialVersionUID = 1L;
     private int durability;
 
     public Weapon(int durability) {

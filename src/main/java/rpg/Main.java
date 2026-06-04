@@ -45,6 +45,13 @@ import javafx.scene.transform.Translate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
+import javafx.stage.FileChooser;
+import rpg.view.MinimapView;
+import rpg.model.GameState;
+import java.io.ObjectOutputStream;
+import java.io.ObjectInputStream;
+import java.io.FileOutputStream;
+import java.io.FileInputStream;
 
 public class Main extends Application {
     private boolean isDeveloperMode = false;
@@ -57,6 +64,14 @@ public class Main extends Application {
     private double cameraY = 0;
 
     private Player player;
+    private Stage primaryStage;
+    private MinimapView minimapView;
+    private Slider cameraSlider;
+    private CheckBox cameraLockBox;
+    private boolean isCameraLockedToPlayer = true;
+    private Label activeCountLabel = new Label();
+    private Label halfHpLabel = new Label();
+    private Label rightHalfLabel = new Label();
 
     private boolean inCombat = false;
     private SkeletonWarrior currentTarget = null;
@@ -70,7 +85,7 @@ public class Main extends Application {
     private ComboBox<String> moveModeBox;
     private Timeline gameLoop;
     private HBox mainLayout = new HBox();
-    private VBox sidebar;
+    private ScrollPane sidebar;
 
     @Override
     public void start(Stage primaryStage) {
@@ -103,8 +118,24 @@ public class Main extends Application {
         puzzleDungeon.addEnemy(mage);
 
         player = new Player("Авантюрист", 150, floorY);
+        this.primaryStage = primaryStage;
 
-        
+        minimapView = new MinimapView(world, player, targetCameraX -> {
+            cameraX = targetCameraX;
+            if (cameraX < 0) cameraX = 0;
+            if (cameraX > 4200) cameraX = 4200;
+            isCameraLockedToPlayer = false;
+            if (cameraLockBox != null) {
+                cameraLockBox.setSelected(false);
+            }
+            if (cameraSlider != null) {
+                cameraSlider.setValue(cameraX);
+            }
+            updateUI();
+        });
+        minimapView.setLayoutX(480);
+        minimapView.setLayoutY(15);
+
         gameLoop = new Timeline(new KeyFrame(Duration.millis(100), e -> {
             updateSimulation();
         }));
@@ -118,7 +149,6 @@ public class Main extends Application {
         gameContainer.setClip(clip);
         gameContainer.getChildren().add(root);
 
-        
         sidebar = createSidebar();
         sidebar.setVisible(isDeveloperMode);
         sidebar.setManaged(isDeveloperMode);
@@ -128,7 +158,7 @@ public class Main extends Application {
 
         Scene scene = new Scene(mainLayout, isDeveloperMode ? 1100 : 800, 600);
 
-        scene.setOnKeyPressed(event -> {
+        scene.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, event -> {
             List<SkeletonWarrior> allEnemies = world.getAllEnemies();
 
             if (event.getCode() == KeyCode.F2) {
@@ -262,7 +292,7 @@ public class Main extends Application {
         });
 
         updateUI();
-        primaryStage.setTitle("Dungeon RPG: Лабораторна робота №5");
+        primaryStage.setTitle("Dungeon RPG: Лабораторна робота №6");
         primaryStage.setScene(scene);
         primaryStage.show();
     }
@@ -270,12 +300,10 @@ public class Main extends Application {
     private void updateUI() {
         root.getChildren().clear();
 
-
         Group cameraGroup = new Group();
         cameraGroup.getTransforms().clear();
 
         if (isDeveloperMode) {
-
             DungeonRoom currentRoom = world.getRooms().get(0);
             for (DungeonRoom room : world.getRooms()) {
                 if (player.getX() >= room.getX() && player.getX() <= room.getX() + room.getWidth()) {
@@ -291,12 +319,23 @@ public class Main extends Application {
             double targetX = currentRoom.getX() - 50;
             double targetY = currentRoom.getY() - 100;
             cameraGroup.getTransforms().add(new Translate(-targetX, -targetY));
-
+            cameraX = targetX;
+            cameraY = targetY;
         } else {
-            cameraX = player.getX() - 400;
-            cameraY = player.getY() - 450;
+            if (isCameraLockedToPlayer) {
+                cameraX = player.getX() - 400;
+                cameraY = player.getY() - 450;
+            }
+            if (cameraX < 0) cameraX = 0;
+            if (cameraX > 4200) cameraX = 4200;
+            if (cameraY < 0) cameraY = 0;
+            if (cameraY > 600) cameraY = 600;
 
             cameraGroup.getTransforms().add(new Translate(-cameraX, -cameraY));
+
+            if (isCameraLockedToPlayer && cameraSlider != null) {
+                cameraSlider.setValue(cameraX);
+            }
         }
 
         cameraGroup.getChildren().add(world.draw(isDeveloperMode));
@@ -317,7 +356,6 @@ public class Main extends Application {
             cameraGroup.getChildren().add(enemyGraphic);
         }
 
-        
         for (int i = 0; i < enemies.size(); i++) {
             SkeletonWarrior e1 = enemies.get(i);
             for (int j = i + 1; j < enemies.size(); j++) {
@@ -338,12 +376,18 @@ public class Main extends Application {
         cameraGroup.getChildren().add(player.draw(isDeveloperMode));
 
         buildStatusBar();
+        updateStatistics();
 
         Rectangle statusBg = new Rectangle(0, 0, 800, 30);
         statusBg.setFill(Color.web("#000000", 0.7));
         statusBg.setVisible(isDeveloperMode);
 
         root.getChildren().addAll(cameraGroup, statusBg, statusText);
+
+        if (minimapView != null) {
+            minimapView.update(cameraX, cameraY);
+            root.getChildren().add(minimapView);
+        }
 
         if (inCombat && !isDeveloperMode) {
             root.getChildren().add(createCombatMenu());
@@ -368,6 +412,18 @@ public class Main extends Application {
         }
 
         refreshEnemyList();
+    }
+
+    private void updateStatistics() {
+        if (world == null) return;
+        List<SkeletonWarrior> all = world.getAllEnemies();
+        long activeCount = all.stream().filter(SkeletonWarrior::isActive).count();
+        long halfHpCount = all.stream().filter(e -> e.getHP() > e.getMaxHP() / 2).count();
+        long rightHalfCount = all.stream().filter(e -> e.getX() > 2450).count();
+
+        activeCountLabel.setText("Активних об'єктів: " + activeCount);
+        halfHpLabel.setText("HP > 50%: " + halfHpCount);
+        rightHalfLabel.setText("В правій половині: " + rightHalfCount);
     }
 
     private void buildStatusBar() {
@@ -708,17 +764,121 @@ public class Main extends Application {
         return menu;
     }
 
-    private VBox createSidebar() {
-        VBox sidebar = new VBox(15);
-        sidebar.setPadding(new Insets(15));
-        sidebar.setPrefWidth(300);
-        sidebar.setMinWidth(300);
-        sidebar.setMaxWidth(300);
-        sidebar.setStyle("-fx-background-color: #232323; -fx-border-color: #444444; -fx-border-width: 0 0 0 2;");
+    private ScrollPane createSidebar() {
+        VBox sidebarContent = new VBox(15);
+        sidebarContent.setPadding(new Insets(15));
+        sidebarContent.setPrefWidth(280);
+        sidebarContent.setMinWidth(280);
+        sidebarContent.setMaxWidth(280);
+        sidebarContent.setStyle("-fx-background-color: #232323;");
 
         Label title = new Label("Панель запитів & Керування");
         title.setTextFill(Color.GOLD);
         title.setFont(Font.font("Courier New", FontWeight.BOLD, 16));
+
+        Label statsTitle = new Label("Статистика мікрооб'єктів");
+        statsTitle.setTextFill(Color.GOLD);
+        statsTitle.setFont(Font.font("System", FontWeight.BOLD, 12));
+
+        activeCountLabel.setTextFill(Color.WHITE);
+        halfHpLabel.setTextFill(Color.WHITE);
+        rightHalfLabel.setTextFill(Color.WHITE);
+
+        VBox statsBox = new VBox(5, statsTitle, activeCountLabel, halfHpLabel, rightHalfLabel);
+
+        Label cameraTitle = new Label("Камера & Навігація");
+        cameraTitle.setTextFill(Color.GOLD);
+        cameraTitle.setFont(Font.font("System", FontWeight.BOLD, 12));
+
+        cameraSlider = new Slider(0, 4200, 0);
+        cameraSlider.setPrefWidth(270);
+        cameraSlider.valueProperty().addListener((obs, oldVal, newVal) -> {
+            if (cameraSlider.isFocused() || cameraSlider.isValueChanging()) {
+                isCameraLockedToPlayer = false;
+                if (cameraLockBox != null) {
+                    cameraLockBox.setSelected(false);
+                }
+                cameraX = newVal.doubleValue();
+                updateUI();
+            }
+        });
+        cameraSlider.setOnMousePressed(evt -> {
+            isCameraLockedToPlayer = false;
+            if (cameraLockBox != null) {
+                cameraLockBox.setSelected(false);
+            }
+        });
+
+        cameraLockBox = new CheckBox("Прив'язати до гравця");
+        cameraLockBox.setTextFill(Color.WHITE);
+        cameraLockBox.setSelected(true);
+        cameraLockBox.setOnAction(e -> {
+            isCameraLockedToPlayer = cameraLockBox.isSelected();
+            updateUI();
+        });
+
+        VBox cameraBox = new VBox(5, cameraTitle, cameraSlider, cameraLockBox);
+
+        Label saveTitle = new Label("Збереження та Завантаження");
+        saveTitle.setTextFill(Color.GOLD);
+        saveTitle.setFont(Font.font("System", FontWeight.BOLD, 12));
+
+        Button saveBtn = new Button("💾 Зберегти гру...");
+        saveBtn.setPrefWidth(270);
+        saveBtn.setStyle("-fx-background-color: #455a64; -fx-text-fill: white; -fx-font-weight: bold;");
+        saveBtn.setOnAction(e -> {
+            FileChooser fileChooser = new FileChooser();
+            fileChooser.setTitle("Зберегти стан гри");
+            fileChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Файли стану (*.dat)", "*.dat"));
+            java.io.File file = fileChooser.showSaveDialog(primaryStage);
+            if (file != null) {
+                try (ObjectOutputStream oos = new ObjectOutputStream(new FileOutputStream(file))) {
+                    GameState state = new GameState(world, player, cameraX, cameraY, isCameraLockedToPlayer);
+                    oos.writeObject(state);
+                    System.out.println("Гру успішно збережено!");
+                } catch (Exception ex) {
+                    ex.printStackTrace();
+                }
+            }
+        });
+
+        Button loadBtn = new Button("📂 Завантажити гру...");
+        loadBtn.setPrefWidth(270);
+        loadBtn.setStyle("-fx-background-color: #455a64; -fx-text-fill: white; -fx-font-weight: bold;");
+        loadBtn.setOnAction(e -> {
+            FileChooser fileChooser = new FileChooser();
+            fileChooser.setTitle("Завантажити стан гри");
+            fileChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Файли стану (*.dat)", "*.dat"));
+            java.io.File file = fileChooser.showOpenDialog(primaryStage);
+            if (file != null) {
+                try (ObjectInputStream ois = new ObjectInputStream(new FileInputStream(file))) {
+                    GameState state = (GameState) ois.readObject();
+                    world = state.getWorld();
+                    player = state.getPlayer();
+                    cameraX = state.getCameraX();
+                    cameraY = state.getCameraY();
+                    isCameraLockedToPlayer = state.isCameraLockedToPlayer();
+
+                    if (minimapView != null) {
+                        minimapView.setWorld(world);
+                        minimapView.setPlayer(player);
+                    }
+                    if (cameraLockBox != null) {
+                        cameraLockBox.setSelected(isCameraLockedToPlayer);
+                    }
+                    if (cameraSlider != null) {
+                        cameraSlider.setValue(cameraX);
+                    }
+
+                    System.out.println("Гру успішно завантажено!");
+                    updateUI();
+                } catch (Exception ex) {
+                    ex.printStackTrace();
+                }
+            }
+        });
+
+        VBox saveBox = new VBox(5, saveTitle, saveBtn, loadBtn);
 
         Label moveTitle = new Label("Автоматичний Рух");
         moveTitle.setTextFill(Color.WHITE);
@@ -798,8 +958,14 @@ public class Main extends Application {
         helpLabel.setTextFill(Color.GRAY);
         helpLabel.setFont(Font.font("Courier New", 10));
 
-        sidebar.getChildren().addAll(
+        sidebarContent.getChildren().addAll(
                 title,
+                new Separator(),
+                statsBox,
+                new Separator(),
+                cameraBox,
+                new Separator(),
+                saveBox,
                 new Separator(),
                 moveTitle,
                 moveModeBox,
@@ -815,7 +981,12 @@ public class Main extends Application {
                 helpLabel
         );
 
-        return sidebar;
+        ScrollPane scrollPane = new ScrollPane(sidebarContent);
+        scrollPane.setFitToWidth(true);
+        scrollPane.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scrollPane.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        scrollPane.setStyle("-fx-background-color: #232323; -fx-background: #232323; -fx-border-color: #444444; -fx-border-width: 0 0 0 2;");
+        return scrollPane;
     }
 
     private void refreshEnemyList() {
